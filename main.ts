@@ -1,48 +1,49 @@
-// LOWTIDE entrypoint: stage the playable game plus its screenshots into
-// the output folder, then ask the vendored make.fun library to describe
-// that folder as dossier.json for the judge.
+// LOWTIDE — make.fun hand-in program.
 //
-// Local run, exactly as the grader runs it:
-//   MAKEFUN_OUTPUT_DIR=out node main.ts
+// What this does, in order:
+//   1. Copies the playable game (game/) and its screenshots (screenshots/)
+//      into the output directory.
+//   2. Builds dossier.json from that copied output with make.fun's vendored
+//      library, so the dossier describes exactly what is being handed in.
+//
+// The output directory comes from MAKEFUN_OUTPUT_DIR when set (handy for a
+// local dry run) and falls back to /output, where the make.fun grader
+// expects the hand-in. Runs as-is under Node 22: standard library only,
+// no build step, no install.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
-const root = dirname(fileURLToPath(import.meta.url));
-const destination = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+import { buildDossier } from './vendor/makefun-game.ts';
 
-function stageFolder(name: string): void {
-  const from = join(root, name);
-  if (!existsSync(from)) return;
-  cpSync(from, join(destination, name), { recursive: true });
-}
+// Resolve game/ and screenshots/ relative to this file, not the caller's
+// working directory, so `node main.ts` works from anywhere.
+const projectDir = dirname(fileURLToPath(import.meta.url));
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 
-mkdirSync(destination, { recursive: true });
-stageFolder('game');
-stageFolder('screenshots');
-
-// Intake caps for this competition: four screenshots, each at most
-// 256 KiB; the game tree stays under 993 files and 48 MiB; dossier
-// text is capped at 160 KiB.
+// The bounty's caps, passed to buildDossier so this program refuses exactly
+// what the scorer would refuse:
+//   - dossier text at most 160 KiB,
+//   - at most 4 screenshots, each at most 256 KiB,
+//   - game/ at most 993 entries (the grader caps /output at 1000 entries,
+//     and screenshots/, dossier.json and game/ itself take the other 7),
+//   - game/ at most 48 MiB in total.
 const limits = {
-  game_path_max_bytes: 1000,
-  game_max_bytes: 48 * 1024 * 1024,
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
-  screenshots: { max_bytes: 256 * 1024, max: 4 },
-  text_max_bytes: 160 * 1024,
+  game_max_bytes: 50331648,
 };
 
-try {
-  const dossier = buildDossier(destination, limits);
-  writeFileSync(join(destination, 'dossier.json'), dossier);
-  console.log(`LOWTIDE dossier ready in ${destination}`);
-} catch (problem) {
-  if (problem instanceof DossierError) {
-    console.error(`LOWTIDE dossier refused: ${problem.message}`);
-    process.exitCode = 1;
-  } else {
-    throw problem;
-  }
+// 1. Copy the hand-in into the output directory.
+mkdirSync(outputDir, { recursive: true });
+for (const name of ['game', 'screenshots']) {
+  cpSync(join(projectDir, name), join(outputDir, name), { recursive: true });
 }
+
+// 2. Write the dossier built from the copied output.
+const dossier = buildDossier(outputDir, limits);
+writeFileSync(join(outputDir, 'dossier.json'), dossier);
+
+console.log(`LOWTIDE hand-in written to ${outputDir} (dossier.json: ${dossier.length} bytes)`);
